@@ -21,6 +21,7 @@ export type SizeKey = (typeof SIZES)[number]["key"];
 export const UNIT_LABELS: Record<PriceTagUnit, string> = {
   piece: "ШТ.",
   weight: "ВЕС",
+  pack: "УП.",
 };
 
 export const ORIGIN_LABELS: Record<PriceTagOrigin, string> = {

@@ -43,6 +43,8 @@ class PriceTagUnit(StrEnum):
     PIECE = "piece"
     # printed as «ВЕС»
     WEIGHT = "weight"
+    # printed as «УП.»
+    PACK = "pack"
 
 
 class StocktakeUnit(StrEnum):

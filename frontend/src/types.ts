@@ -1,6 +1,6 @@
 // mirrors backend domain schemas, decimals come as strings
 
-export type PriceTagUnit = "piece" | "weight";
+export type PriceTagUnit = "piece" | "weight" | "pack";
 export type PriceTagOrigin = "maker" | "country";
 
 // everything printed on a shelf tag

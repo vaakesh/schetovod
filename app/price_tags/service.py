@@ -14,6 +14,7 @@ from price_tags.schemas import GeneralTag, PriceTagFields, PriceTagOut, PrintReq
 UNIT_LABELS = {
     PriceTagUnit.PIECE: "ШТ.",
     PriceTagUnit.WEIGHT: "ВЕС",
+    PriceTagUnit.PACK: "УП.",
 }
 ORIGIN_LABELS = {
     PriceTagOrigin.MAKER: "Производитель",

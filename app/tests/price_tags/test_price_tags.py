@@ -252,6 +252,7 @@ class TestPreviewApi:
         payload = row(
             width_mm=width,
             height_mm=height,
+            unit="pack",
             name="Молоко",
             subtitle=None,
         )
@@ -450,6 +451,31 @@ class TestApi:
 
         assert again.status_code == 200
         assert len(self.store.price_tags) == 2
+
+    def test_pack_unit_is_printed_and_available_in_the_base(self) -> None:
+        response = self.print_rows(
+            row(
+                unit="pack",
+                pack="10 шт.",
+            ),
+        )
+
+        assert response.status_code == 200
+        with pymupdf.open(
+            stream=response.content,
+            filetype="pdf",
+        ) as document:
+            text = document[0].get_text()
+        assert "УП." in text
+        assert "10 шт." in text
+
+        saved = self.client.get(
+            url="/price-tags/all",
+        )
+        assert saved.status_code == 200
+        assert [(tag["unit"], tag["pack"]) for tag in saved.json()] == [
+            ("pack", "10 шт."),
+        ]
 
     def test_manual_line_breaks_are_printed_and_saved(self) -> None:
         response = self.print_rows(
