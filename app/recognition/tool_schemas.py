@@ -2,22 +2,19 @@ from typing import Any
 
 from openai.types.responses import ToolParam
 
-from recognition.images import CropRequest
+from recognition.images import MAX_CROP_ROUNDS, MAX_CROPS, CropRequest
 
-CROP_INSTRUCTIONS = """
-You may inspect original image regions with crop_image before returning the JSON
-Use it when text is small, rotated, blurred, or characters or table columns are
-ambiguous. Prefer inspecting a region over guessing a plausible name or number
-Use page numbers starting at 1 in upload order. bbox is [left, top, right, bottom]
-in the coordinate space 0..1000 of the full uploaded page, with the origin at its
-top-left corner. rotation is clockwise, applied after cropping; use 0 normally
-Include enough neighboring text, row boundaries or column headers to identify
-the field. Request several useful crops together when possible. You can request
-at most 4 crops across at most 2 rounds. Finish with the required invoice JSON
-If the crop still cannot be read, use null. Crops show the same invoice, so do
-not duplicate rows. Copy printed abbreviations literally, even if you know the
-full word. Do not infer missing numbers from arithmetic or other documents
-"""
+CROP_INSTRUCTIONS = f"""Обычно достаточно исходных фото. Сразу выдавай JSON, если
+различаешь текст и границы столбцов, даже когда шрифт мелкий или лист повёрнут.
+crop_image нужен только если без увеличения придётся пропустить видимое значение
+или есть риск отнести его к другой ячейке. Не проверяй читаемые данные повторно.
+Сначала просмотри все страницы. Запроси все нужные участки вместе за один раунд,
+объединяя соседние строки. Второй раунд допустим только если первый фрагмент
+не захватил нужную ячейку. Увеличение не восстановит стёртые знаки и не уточнит смысл смешанного заголовка. В таких случаях верни null без вызова инструмента.
+Лимит на всю загрузку — {MAX_CROPS} фрагмента за {MAX_CROP_ROUNDS} раунда.
+page — номер фото с 1. bbox — [лево, верх, право, низ] в шкале 0..1000 исходного
+фото от верхнего левого угла. rotation — поворот фрагмента по часовой стрелке.
+Фрагменты уточняют исходные строки. Не дублируй их в ответе."""
 
 CROP_TOOL: ToolParam = {
     "type": "function",
@@ -50,7 +47,7 @@ def strict_object(properties: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-# the shape from prompt.md, formats are checked by InvoiceExtraction afterwards
+# the schema accompanies the prompt, InvoiceExtraction checks the formats
 EXTRACTION_SCHEMA = strict_object(
     properties={
         "supplier": strict_object(
