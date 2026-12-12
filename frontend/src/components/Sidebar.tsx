@@ -66,7 +66,7 @@ interface Props {
   hidden: boolean;
   toggle: () => void;
   uploading: boolean;
-  // photos are being recognized, signing out would lose their answers
+  // an upload has not been saved yet
   working: boolean;
   go: (route: Route) => void;
   signOut: () => void;

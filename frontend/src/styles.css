@@ -4948,7 +4948,8 @@ a.button {
     background 0.25s;
 }
 
-.slot-sending {
+.slot-sending,
+.slot-processing {
   border-color: var(--accent);
 }
 
@@ -4984,7 +4985,8 @@ a.button {
   color: var(--muted);
 }
 
-.slot-sending .slot-status {
+.slot-sending .slot-status,
+.slot-processing .slot-status {
   color: var(--accent);
 }
 
@@ -5050,6 +5052,8 @@ a.button {
 }
 
 .slot-thumb img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -5057,6 +5061,7 @@ a.button {
 }
 
 .slot-queued .slot-thumb img,
+.slot-processing .slot-thumb img,
 .slot-sending .slot-thumb img {
   opacity: 0.6;
 }

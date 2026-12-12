@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -20,6 +21,8 @@ from products.router import router as products_router
 from profit.router import router as profit_router
 from purchases.router import router as purchases_router
 from recognition.client import close_client
+from recognition.router import router as uploads_router
+from recognition.worker import run_uploads
 from reports.router import router as reports_router
 from stocktakes.events import StocktakeEvents
 from stocktakes.router import router as stocktakes_router
@@ -36,9 +39,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.stocktake_events = StocktakeEvents(
         database_url=settings.database_url,
     )
+    app.state.upload_wakeup = asyncio.Event()
+    worker = asyncio.create_task(
+        coro=run_uploads(
+            wakeup=app.state.upload_wakeup,
+        ),
+    )
     try:
         yield
     finally:
+        worker.cancel()
+        await asyncio.gather(
+            worker,
+            return_exceptions=True,
+        )
         await app.state.stocktake_events.close()
         await close_client()
         await run_in_threadpool(
@@ -74,6 +88,9 @@ store_routers = APIRouter(
 
 store_routers.include_router(
     router=invoices_router,
+)
+store_routers.include_router(
+    router=uploads_router,
 )
 store_routers.include_router(
     router=suppliers_router,

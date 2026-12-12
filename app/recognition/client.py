@@ -33,7 +33,7 @@ def prompt() -> str:
 # created on the first upload, so the app starts without a token
 @cache
 def client() -> AsyncOpenAI:
-    # no retries, otherwise a timeout repeats and outlives the proxy
+    # the recognition loop owns retries and the deadline across all pages
     return AsyncOpenAI(
         api_key=settings.openai_api_token.get_secret_value(),
         timeout=settings.openai_timeout,

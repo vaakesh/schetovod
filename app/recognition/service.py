@@ -1,17 +1,26 @@
 import json
 import logging
-from asyncio import timeout
+from asyncio import sleep, timeout
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from time import perf_counter
 from typing import Any
 
 from fastapi import HTTPException, status
 from fastapi.concurrency import run_in_threadpool
-from openai import APITimeoutError, AuthenticationError, OpenAIError
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AuthenticationError,
+    OpenAIError,
+)
 from openai.types.responses import Response, ResponseInputItemParam
 from pydantic import JsonValue, ValidationError
 
-from core.config import settings
+from core.config import now, settings
 from core.metrics import recognition_duration, recognition_tokens
 from core.store import Store
 from recognition.client import client, prompt, recognition_failed
@@ -84,7 +93,55 @@ def overview_input(
     return items, pages
 
 
-async def inspect_images(images: list[UploadedImage], directory: Path) -> Response:
+RETRY_DELAYS = (3, 10, 30)
+type RetryNotice = Callable[[int, datetime], Awaitable[None]]
+
+
+def retry_delay(
+    error: APIConnectionError | APIStatusError, retries: int
+) -> float | None:
+    if retries >= len(
+        RETRY_DELAYS,
+    ):
+        return None
+    delay = RETRY_DELAYS[retries]
+    if isinstance(
+        error,
+        APIStatusError,
+    ):
+        if error.status_code not in {408, 429} and error.status_code < 500:
+            return None
+        header = error.response.headers.get(
+            "retry-after",
+        )
+        if header:
+            try:
+                seconds = (
+                    int(
+                        header,
+                    )
+                    if header.isdecimal()
+                    else (
+                        parsedate_to_datetime(
+                            data=header,
+                        )
+                        - now()
+                    ).total_seconds()
+                )
+                return max(
+                    delay,
+                    seconds,
+                )
+            except TypeError, ValueError, OverflowError:
+                pass
+    return delay
+
+
+async def inspect_images(
+    images: list[UploadedImage],
+    directory: Path,
+    on_retry: RetryNotice | None = None,
+) -> Response:
     enabled = settings.openai_image_crops
     try:
         history, pages = await run_in_threadpool(
@@ -113,31 +170,61 @@ async def inspect_images(images: list[UploadedImage], directory: Path) -> Respon
         "usage_complete": True,
     }
     crop_count = 0
+    retries = 0
     for round_no in range(
         1,
         MAX_CROP_ROUNDS + 2,
     ):
         allow_crops = enabled and round_no <= MAX_CROP_ROUNDS and crop_count < MAX_CROPS
-        response = await client().responses.create(
-            model=settings.openai_model,
-            reasoning={
-                "effort": settings.openai_reasoning_effort,
-            },
-            instructions=instructions,
-            input=history,
-            tools=[CROP_TOOL] if enabled else [],
-            tool_choice="auto" if allow_crops else "none",
-            include=["reasoning.encrypted_content"],
-            text={
-                "format": {
-                    "type": "json_schema",
-                    "name": "invoice_extraction",
-                    "schema": EXTRACTION_SCHEMA,
-                    "strict": True,
-                },
-            },
-            store=False,
-        )
+        # retry only this round, keeping completed crop calls and their results
+        while True:
+            try:
+                response = await client().responses.create(
+                    model=settings.openai_model,
+                    reasoning={
+                        "effort": settings.openai_reasoning_effort,
+                    },
+                    instructions=instructions,
+                    input=history,
+                    tools=[CROP_TOOL] if enabled else [],
+                    tool_choice="auto" if allow_crops else "none",
+                    include=["reasoning.encrypted_content"],
+                    text={
+                        "format": {
+                            "type": "json_schema",
+                            "name": "invoice_extraction",
+                            "schema": EXTRACTION_SCHEMA,
+                            "strict": True,
+                        },
+                    },
+                    store=False,
+                )
+                break
+            except (APIConnectionError, APIStatusError) as error:
+                delay = retry_delay(
+                    error=error,
+                    retries=retries,
+                )
+                if delay is None or delay >= settings.openai_timeout:
+                    raise
+                retries += 1
+                kind = type(
+                    error,
+                ).__name__
+                logger.warning(
+                    msg=f"{directory.name} round {round_no}: {kind}, retry {retries} in {delay}s",
+                )
+                if on_retry is not None:
+                    await on_retry(
+                        retries,
+                        now()
+                        + timedelta(
+                            seconds=delay,
+                        ),
+                    )
+                await sleep(
+                    delay=delay,
+                )
         # replay every output item, including encrypted reasoning, without alteration
         history.extend(
             item.model_dump(
@@ -302,6 +389,8 @@ async def inspect_images(images: list[UploadedImage], directory: Path) -> Respon
 async def extract_invoice(
     images: list[UploadedImage],
     store: Store,
+    directory: Path | None = None,
+    on_retry: RetryNotice | None = None,
 ) -> dict[str, JsonValue]:
     """recognize one invoice and measure how long it took and how it ended"""
     started_at = perf_counter()
@@ -310,6 +399,8 @@ async def extract_invoice(
         extracted = await recognize_invoice(
             images=images,
             store=store,
+            directory=directory,
+            on_retry=on_retry,
         )
         outcome = "completed"
         return extracted
@@ -323,13 +414,16 @@ async def extract_invoice(
 async def recognize_invoice(
     images: list[UploadedImage],
     store: Store,
+    directory: Path | None = None,
+    on_retry: RetryNotice | None = None,
 ) -> dict[str, JsonValue]:
     """inspect all pages with optional crop calls, then return one invoice"""
-    directory = await run_in_threadpool(
-        func=save_images,
-        images=images,
-        store=store,
-    )
+    if directory is None:
+        directory = await run_in_threadpool(
+            func=save_images,
+            images=images,
+            store=store,
+        )
     try:
         async with timeout(
             delay=settings.openai_timeout,
@@ -337,6 +431,7 @@ async def recognize_invoice(
             response = await inspect_images(
                 images=images,
                 directory=directory,
+                on_retry=on_retry,
             )
     except (APITimeoutError, TimeoutError) as error:
         raise recognition_failed(
@@ -346,11 +441,13 @@ async def recognize_invoice(
         raise recognition_failed(
             detail="OpenAI не принял токен",
         ) from error
+    except APIStatusError as error:
+        raise recognition_failed(
+            detail=f"сервис вернул ошибку {error.status_code}",
+        ) from error
     except OpenAIError as error:
         raise recognition_failed(
-            detail=str(
-                error,
-            ),
+            detail="сервис распознавания недоступен",
         ) from error
 
     try:

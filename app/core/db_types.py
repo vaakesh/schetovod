@@ -15,6 +15,7 @@ from core.enums import (
     PriceTagUnit,
     ReceiptKind,
     StocktakeUnit,
+    UploadStatus,
 )
 
 # column templates for Mapped[...], the mapped_column on a field is merged on top of them
@@ -70,6 +71,14 @@ DateTimeTz = Annotated[
 invoice_status_enum = SQLAlchemyEnum(
     InvoiceStatus,
     name="invoice_status",
+    native_enum=False,
+    create_constraint=True,
+    validate_strings=True,
+    values_callable=lambda enum_class: [member.value for member in enum_class],
+)
+upload_status_enum = SQLAlchemyEnum(
+    UploadStatus,
+    name="upload_status",
     native_enum=False,
     create_constraint=True,
     validate_strings=True,

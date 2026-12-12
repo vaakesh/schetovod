@@ -8,6 +8,7 @@ import type {
   InvoiceList,
   InvoiceSort,
   InvoiceStatus,
+  InvoiceUpload,
   BatchKind,
   LedgerBalance,
   LedgerBatchLine,
@@ -494,13 +495,32 @@ export function createBlankInvoice(): Promise<InvoiceDraft> {
   return request("POST", "/invoice/blank");
 }
 
-// the photos are pages of one invoice, the backend recognizes them in one request
-export function recognizeInvoice(files: File[]): Promise<InvoiceDraft> {
+export function listUploads(userId: number): Promise<InvoiceUpload[]> {
+  return request("GET", `/invoice-uploads?account=${userId}`);
+}
+
+export function savePhotos(
+  id: string, version: number, files: File[], start: boolean, userId: number,
+): Promise<InvoiceUpload> {
   const body = new FormData();
   for (const file of files) {
     body.append("files", file);
   }
-  return request("POST", "/invoice/image", body);
+  return request("PUT", `/invoice-uploads/${id}?version=${version}&start=${start}&account=${userId}`, body);
+}
+
+export function startUpload(id: string, version: number): Promise<InvoiceUpload> {
+  return request("POST", `/invoice-uploads/${id}/start?version=${version}`);
+}
+
+export function removeUpload(id: string, version: number, photo?: string): Promise<void> {
+  const query = new URLSearchParams({ version: String(version) });
+  if (photo) query.set("photo", photo);
+  return request("DELETE", `/invoice-uploads/${id}?${query}`);
+}
+
+export function thumbnailUrl(id: string, photo: string): string {
+  return currentApiPath(`/invoice-uploads/${id}/photos/${encodeURIComponent(photo)}`);
 }
 
 export function getDraft(id: number): Promise<InvoiceDraft> {

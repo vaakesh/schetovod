@@ -43,6 +43,24 @@ export interface PriceTagPreview {
   };
 }
 
+export interface InvoiceUpload {
+  id: string;
+  version: number;
+  photos: string[];
+  status: "filling" | "queued" | "processing" | "done" | "failed";
+  retries: number;
+  retry_at: string | null;
+  error: string | null;
+  invoice_id: number | null;
+  summary: {
+    supplier: string | null;
+    invoice_number: string | null;
+    invoice_date: string | null;
+    lines: number;
+    cost_total: string | null;
+  } | null;
+}
+
 export interface SupplierExtraction {
   name: string | null;
   inn: string | null;

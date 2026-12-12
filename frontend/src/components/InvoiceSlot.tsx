@@ -1,33 +1,42 @@
 import { useEffect, useState } from "react";
 
-import type { Slot, SlotStatus } from "../batch";
+import { thumbnailUrl } from "../api";
 import { formatDate, formatMoney, formatText, plural } from "../format";
-import type { InvoiceDraft } from "../types";
+import { inProgress, type Slot } from "../uploadQueue";
 import Icon from "./icons";
 
-const STATUS_LABELS: Record<SlotStatus, string> = {
-  filling: "",
+const STATUS_LABELS = {
+  filling: "Сохранено",
   queued: "В очереди",
-  sending: "В работе",
+  processing: "В работе",
+  sending: "Сохраняем",
   done: "Готово",
   failed: "Ошибка",
 };
 
-function Thumb({ file, onRemove }: { file: File; onRemove: (() => void) | null }) {
+function Thumb({ file, label, onRemove }: {
+  file: File | string;
+  label: string;
+  onRemove: (() => void) | null;
+}) {
   const [url, setUrl] = useState<string | null>(null);
   const [broken, setBroken] = useState(false);
 
   // the address is created here to be released together with the thumbnail
   useEffect(() => {
+    if (typeof file === "string") {
+      setUrl(file);
+      return;
+    }
     const next = URL.createObjectURL(file);
     setUrl(next);
     return () => URL.revokeObjectURL(next);
   }, [file]);
 
   return (
-    <div className="slot-thumb" title={file.name}>
+    <div className="slot-thumb" title={label}>
       {url && !broken ? (
-        <img src={url} alt={file.name} onError={() => setBroken(true)} />
+        <img loading="lazy" src={url} alt={label} onError={() => setBroken(true)} />
       ) : (
         <Icon name="photo" />
       )}
@@ -35,7 +44,7 @@ function Thumb({ file, onRemove }: { file: File; onRemove: (() => void) | null }
         <button
           type="button"
           className="slot-thumb-remove"
-          aria-label={`Убрать ${file.name}`}
+          aria-label={`Убрать ${label}`}
           onClick={onRemove}
         >
           <Icon name="close" size={14} />
@@ -45,15 +54,12 @@ function Thumb({ file, onRemove }: { file: File; onRemove: (() => void) | null }
   );
 }
 
-function Summary({ draft }: { draft: InvoiceDraft }) {
-  const lines = draft.lines.length;
-  const number = draft.form.invoice_number;
-  const date = draft.form.invoice_date;
-  const total = draft.totals.cost_total;
+function Summary({ draft }: { draft: NonNullable<Slot["summary"]> }) {
+  const { lines, invoice_number: number, invoice_date: date, cost_total: total } = draft;
   return (
     <div className="slot-summary">
       <p className="slot-supplier">
-        {formatText(draft.supplier?.name ?? draft.extraction.supplier.name)}
+        {formatText(draft.supplier)}
       </p>
       <p className="slot-meta">
         {[number && `№${number}`, date && formatDate(date)].filter(Boolean).join(" от ")}
@@ -70,7 +76,7 @@ interface Props {
   slot: Slot;
   number: number;
   onPick: () => void;
-  onRemoveFile: (file: File) => void;
+  onRemoveFile: (file: string) => void;
   onRemove: () => void;
   onRetry: () => void;
   onOpen: (id: number) => void;
@@ -85,17 +91,19 @@ export default function InvoiceSlot({
   onRetry,
   onOpen,
 }: Props) {
-  const { status, files, draft, error, refused } = slot;
-  const editable = status === "filling" || status === "failed";
+  const { photos, summary, error, transfer, invoice_id: invoiceId } = slot;
+  const status = slot.busy ? "sending" : slot.status;
+  const editable = !transfer && (status === "filling" || status === "failed");
+  const wait = slot.retry_at ? Math.ceil((Date.parse(slot.retry_at) - Date.now()) / 1000) : 0;
 
   return (
     <section className={`slot slot-${status}`} aria-label={`Накладная ${number}`}>
       <header className="slot-head">
         <h2 className="slot-title">Накладная {number}</h2>
         <span className="slot-status" aria-live="polite">
-          {status !== "filling" && <span className="slot-status-text">{STATUS_LABELS[status]}</span>}
+          <span className="slot-status-text">{STATUS_LABELS[status]}</span>
           {status === "queued" && <span className="slot-mark slot-mark-queued" />}
-          {status === "sending" && <span className="spinner slot-spinner" />}
+          {(status === "sending" || status === "processing") && <span className="spinner slot-spinner" />}
           {status === "done" && (
             <span className="slot-mark slot-mark-done">
               <Icon name="check" size={18} />
@@ -110,13 +118,16 @@ export default function InvoiceSlot({
       </header>
 
       <div className="slot-photos">
-        {files.map((file) => (
+        {photos.map((file, index) => (
           <Thumb
-            // the same photo may be picked twice, a File is unique as an object only
-            key={`${file.name}-${file.size}-${file.lastModified}-${files.indexOf(file)}`}
-            file={file}
+            key={file}
+            file={thumbnailUrl(slot.id, file)}
+            label={`фото ${index + 1}`}
             onRemove={editable ? () => onRemoveFile(file) : null}
           />
+        ))}
+        {transfer?.files.map((file, index) => (
+          <Thumb key={`local-${index}`} file={file} label={file.name} onRemove={null} />
         ))}
         {editable && (
           <button type="button" className="slot-add" aria-label="Добавить фото" onClick={onPick}>
@@ -125,19 +136,32 @@ export default function InvoiceSlot({
         )}
       </div>
 
-      {draft && <Summary draft={draft} />}
-      {error && <pre className="slot-error">{error}</pre>}
-      {refused && <pre className="slot-error">{refused}</pre>}
+      {summary && <Summary draft={summary} />}
+      {status === "failed" && (
+        <>
+          <pre className="slot-error" role="alert">{error}</pre>
+          <p className="slot-meta">
+            {transfer ? "Фото не отправлены. Повторите отправку." :
+              "Фото сохранены. Повторите распознавание или замените снимки."}
+          </p>
+        </>
+      )}
+      {status === "processing" && (
+        <p className="slot-meta" role="status">
+          {wait > 0 ? `Сервис временно недоступен. Автоповтор №${slot.retries} через ${wait} с` :
+            slot.retries ? `Повторяем распознавание · Попытка ${slot.retries + 1}` :
+              `Распознаём ${photos.length} фото. Страницу можно закрыть.`}
+        </p>
+      )}
 
       <footer className="slot-foot">
-        {status === "filling" && <span className="slot-meta">{files.length} фото</span>}
-        {status === "sending" && <span className="slot-meta">Распознаём {files.length} фото</span>}
-        {draft && (
+        {status === "filling" && <span className="slot-meta">{photos.length} фото</span>}
+        {invoiceId !== null && !slot.busy && (
           <button
             type="button"
             className="button button-soft"
             aria-label={`Открыть черновик накладной ${number}`}
-            onClick={() => onOpen(draft.id)}
+            onClick={() => onOpen(invoiceId)}
           >
             Открыть
           </button>
@@ -146,15 +170,14 @@ export default function InvoiceSlot({
           <button
             type="button"
             className="button button-soft"
-            disabled={files.length === 0}
             onClick={onRetry}
           >
             Повторить
           </button>
         )}
-        {status !== "sending" && (
+        {!inProgress(slot) && (
           <button type="button" className="button button-ghost slot-remove" onClick={onRemove}>
-            Убрать
+            {transfer && photos.length ? "Отменить добавление" : "Убрать"}
           </button>
         )}
       </footer>

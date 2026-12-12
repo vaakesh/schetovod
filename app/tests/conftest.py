@@ -1,13 +1,14 @@
 from collections.abc import Iterator
 from datetime import UTC, datetime, tzinfo
 from typing import Self
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import jwt.api_jwt
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import main
 from auth.dependencies import get_current_user
 from auth.repository import AuthRepository
 from core import config
@@ -92,7 +93,13 @@ def fixed_clock(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def test_app() -> Iterator[FastAPI]:
+def test_app(monkeypatch: pytest.MonkeyPatch) -> Iterator[FastAPI]:
+    # recognition tests run the queue explicitly against a test schema
+    monkeypatch.setattr(
+        target=main,
+        name="run_uploads",
+        value=AsyncMock(),
+    )
     overrides = app.dependency_overrides.copy()
     try:
         yield app

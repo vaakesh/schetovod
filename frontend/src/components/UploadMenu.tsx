@@ -2,11 +2,10 @@ import { useEffect, useRef, useState } from "react";
 
 import Icon from "./icons";
 
-export type UploadKind = "json" | "image" | "manual";
+export type UploadKind = "json" | "manual";
 
 export const UPLOAD_LOADING: Record<UploadKind, string> = {
   json: "Читаем накладную…",
-  image: "Распознаём накладную, это может занять несколько минут…",
   manual: "Создаём накладную…",
 };
 

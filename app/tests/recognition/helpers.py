@@ -4,7 +4,9 @@ from io import BytesIO
 from typing import Any
 from unittest.mock import Mock
 
+import httpx2
 import pytest
+from openai import APIStatusError
 from openai.types.responses import (
     Response,
     ResponseFunctionToolCall,
@@ -18,6 +20,21 @@ from PIL import Image
 from recognition import service as vision
 
 FINAL_JSON = '{"supplier":{"name":null,"inn":null},"invoice_number":null,"invoice_date":null,"items":[],"totals":{"base_total":null,"cost_total":null}}'
+
+
+def upstream_error(code: int, headers: dict[str, str] | None = None) -> APIStatusError:
+    return APIStatusError(
+        message="private upstream detail",
+        response=httpx2.Response(
+            status_code=code,
+            request=httpx2.Request(
+                method="POST",
+                url="https://test.invalid/",
+            ),
+            headers=headers,
+        ),
+        body=None,
+    )
 
 
 def image_bytes(orientation: int = 1) -> bytes:

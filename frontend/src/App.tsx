@@ -5,7 +5,6 @@ import {
   getDraftOrder,
   logout,
   receiveInvoice,
-  recognizeInvoice,
 } from "./api";
 import { useBatchUpload, type BatchUpload } from "./batch";
 import { useConfirm } from "./components/ConfirmDialog";
@@ -45,13 +44,15 @@ function savedSidebarHidden(): boolean {
   }
 }
 
-function batchStatus({ running, done, failed, total }: BatchUpload): string {
-  if (running) {
-    return `Распознаём накладные: готово ${done} из ${total}`;
+function batchStatus({ running, done, failed, total, transferring }: BatchUpload): string {
+  if (transferring) return "Сохраняем фото накладных…";
+  if (failed > 0) {
+    return `Накладных с ошибкой — ${failed} из ${total} · Открыть`;
   }
-  return failed > 0
-    ? `Накладные распознаны: готово ${done} из ${total}, с ошибкой ${failed}`
-    : `Накладные распознаны: готово ${done} из ${total}`;
+  if (running) {
+    return `Распознаём накладные · Готово ${done} из ${total}`;
+  }
+  return `Накладные распознаны · Готово ${done} из ${total}`;
 }
 
 interface Props {
@@ -75,11 +76,9 @@ export default function App({ store, userId, onSignedOut }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   // the order being filled, null when it is empty, undefined until it is loaded
   const [cart, setCart] = useState<Order | null | undefined>(undefined);
-  // kept here so that the queue goes on while other pages are open
-  const batch = useBatchUpload();
-  const recognizing = uploading !== null || batch.running;
-  const hasLocalUploads =
-    recognizing || batch.slots.some((slot) => slot.status !== "done" && slot.files.length > 0);
+  const batch = useBatchUpload(userId, store, route.page === "upload");
+  const hasLocalUploads = uploading !== null || batch.hasLocalFiles;
+  const [direct, setDirect] = useState<string | null>(null);
   // the results of a batch are announced until the upload page is opened
   const [batchUnseen, setBatchUnseen] = useState(false);
 
@@ -89,14 +88,27 @@ export default function App({ store, userId, onSignedOut }: Props) {
   }
 
   useEffect(() => {
-    if (batch.running) {
-      setBatchUnseen(true);
-    } else if (route.page === "upload") {
+    if (route.page === "upload" || batch.total === 0) {
       setBatchUnseen(false);
+    } else if (batch.running || batch.failed) {
+      setBatchUnseen(true);
     }
-  }, [batch.running, route.page]);
+  }, [batch.running, batch.failed, batch.total, route.page]);
 
-  // the photos live only in this tab
+  // keep the single-photo shortcut without interrupting work on another page
+  useEffect(() => {
+    if (!direct) return;
+    const slot = batch.slots.find((item) => item.id === direct);
+    if (route.page !== "invoices" || !slot || slot.status === "failed") {
+      setDirect(null);
+    } else if (slot.status === "done" && slot.invoice_id !== null) {
+      setDirect(null);
+      setBatchUnseen(false);
+      window.location.hash = routeHash({ page: "draft", id: slot.invoice_id });
+    }
+  }, [batch.slots, direct, route.page]);
+
+  // server-side recognition does not need an open tab
   useEffect(() => {
     if (!hasLocalUploads) {
       return;
@@ -176,7 +188,9 @@ export default function App({ store, userId, onSignedOut }: Props) {
   }
 
   function uploadImages(files: File[]) {
-    void upload("image", () => recognizeInvoice(files));
+    const result = batch.addFiles(null, files, true);
+    setUploadError(result.error);
+    if (result.id) setDirect(result.id);
   }
 
   function createBlank() {
@@ -291,7 +305,7 @@ export default function App({ store, userId, onSignedOut }: Props) {
         hidden={sidebarHidden}
         toggle={toggleSidebar}
         uploading={uploading !== null}
-        working={recognizing}
+        working={hasLocalUploads}
         go={(next) => void go(next)}
         signOut={() => void signOut()}
       />
@@ -310,7 +324,8 @@ export default function App({ store, userId, onSignedOut }: Props) {
             aria-live="polite"
             onClick={() => void go({ page: "upload" })}
           >
-            {batch.running ? <span className="spinner" /> : <Icon name="check" size={18} />}
+            {batch.failed ? <Icon name="alert" size={18} /> :
+              batch.running ? <span className="spinner" /> : <Icon name="check" size={18} />}
             {batchStatus(batch)}
           </button>
         )}

@@ -50,6 +50,19 @@ class InvoiceDraftService:
         invoice: InvoiceExtraction,
         extracted: dict[str, JsonValue],
     ) -> InvoiceDraft:
+        draft = await self.prepare_invoice(
+            invoice=invoice,
+            extracted=extracted,
+        )
+        await self.invoices.commit()
+        return draft
+
+    async def prepare_invoice(
+        self,
+        invoice: InvoiceExtraction,
+        extracted: dict[str, JsonValue],
+    ) -> InvoiceDraft:
+        """allow an upload and its new draft to be committed together"""
         # only an exact inn match is trusted, a name may belong to someone else
         supplier = None
         if invoice.supplier.inn is not None:
@@ -66,11 +79,9 @@ class InvoiceDraftService:
                 form=None,
             ),
         )
-        draft = await self._draft(
+        return await self._draft(
             draft_invoice=draft_invoice,
         )
-        await self.invoices.commit()
-        return draft
 
     async def create_blank(
         self,

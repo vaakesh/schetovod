@@ -9,6 +9,15 @@ class InvoiceStatus(StrEnum):
     REVERSED = "reversed"
 
 
+class UploadStatus(StrEnum):
+    FILLING = "filling"
+    QUEUED = "queued"
+    PROCESSING = "processing"
+    FAILED = "failed"
+    DONE = "done"
+    DISMISSED = "dismissed"
+
+
 class OrderStatus(StrEnum):
     # the one cart being filled, until the user confirms it
     DRAFT = "draft"

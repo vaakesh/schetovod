@@ -643,7 +643,7 @@ class TestEveryRouteIsClosed:
             len(
                 ROUTES,
             )
-            == 147
+            == 157
         )
 
     @pytest.mark.parametrize(
